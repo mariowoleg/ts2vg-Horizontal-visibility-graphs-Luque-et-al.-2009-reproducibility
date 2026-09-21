@@ -56,7 +56,7 @@ def main():
 
     plt.tight_layout()
     plt.savefig("bloque2_skyline.png", dpi=150)
-    plt.show()
+    ##plt.show()
 
     # ---------------------------------------------------------------
     # Bloque 3: distribucion de grados sobre series largas
@@ -82,7 +82,7 @@ def main():
     plt.xlabel("grado k"); plt.ylabel("P(k)")
     plt.xlim(1, 26); plt.legend()
     plt.savefig("bloque3_validacion.png", dpi=150)
-    plt.show()
+    #plt.show()
 
     # ---------------------------------------------------------------
     # Bloque 4: tres dinamicas, tres huellas
@@ -139,7 +139,7 @@ def main():
 
     plt.tight_layout()
     plt.savefig("bloque4_tres_regimenes.png", dpi=150)
-    plt.show()
+    #plt.show()
 
 
     # ---------------------------------------------------------------
@@ -181,7 +181,7 @@ def main():
     axes[-1].set_xlabel("tiempo (s)")
     plt.tight_layout()
     plt.savefig("bloque5_eeg_crudo.png", dpi=150)
-    plt.show()
+    #plt.show()
 
 
     # ---------------------------------------------------------------
@@ -203,7 +203,7 @@ def main():
     axes[1].plot(t[:1600], raw_f.get_data()[i, :1600]*1e6, lw=0.7, color="#D85A30")
     axes[1].set_ylabel("Fz filtrado\n(uV)")
     axes[1].set_xlabel("tiempo (s)")
-    plt.tight_layout(); plt.savefig("bloque5b_filtro.png", dpi=150); plt.show()
+    plt.tight_layout(); plt.savefig("bloque5b_filtro.png", dpi=150); #plt.show()
 
     # --- ventaneo ---
     fs = raw_f.info["sfreq"]
@@ -216,7 +216,79 @@ def main():
     print(f"ventana = {DUR_VENTANA}s = {n_win} muestras")
     print(f"X.shape = {X.shape} (canales, ventanas, muestras)")
 
-    
+    # ---------------------------------------------------------------
+    # Bloque 6: de ventana a vector de caracteristicas
+    # ---------------------------------------------------------------
+    import networkx as nx
+    import pandas as pd
+
+    def graph_features(x, kind="hvg"):
+        """Convierte una ventana de señal en un diccionario de medidas de red."""
+        x = np.asarray(x, dtype=float)
+
+        # 1) El grafo, para las metricas que necesitan la estructura completa
+        g = HorizontalVG() if kind == "hvg" else NaturalVG()
+        g.build(x)
+
+        G = g.as_networkx()
+        grados = np.array([d for _, d in G.degree()], dtype=float)
+
+        # 2) P(k) aparte con only_degrees=True (mucho más rapido)
+        g2 = HorizontalVG() if kind == "hvg" else NaturalVG()
+        g2.build(x, only_degrees=True)
+        ks, ps = g2.degree_distribution
+        ks = np.asarray(ks); ps = np.asarray(ps)
+
+        # lambda: pendiente del decaimiento exponencial en semilog.
+            # El rango de ajuste debe ser FIJO (k de 2 a 10) y el umbral debe ir
+            # sobre el NUMERO DE NODOS (ps*N), no sobre la proporcion. Con un
+            # umbral sobre ps el rango efectivo cambia con N y sesga la
+            # comparacion entre ventanas de distinta longitud.
+            # Validado: con este criterio el ruido blanco da 0.407-0.410 para
+            # cualquier N (teorico ln(3/2) = 0.4055).
+        K_MIN, K_MAX, MIN_NODOS = 2, 10, 5
+        m = (ks >= K_MIN) & (ks <= K_MAX) & (ps * N >= MIN_NODOS)
+        if m.sum() >= 3:
+            lam = -np.polyfit(ks[m], np.log(ps[m]), 1)[0]
+        else:
+            lam = np.nan
+
+        # entropia de Shannon de P(k): lo repartida que esta la conectividad
+        p = ps[ps > 0]
+        entropia = float(-(p * np.log(p)).sum())
+
+        return {
+            "grado_medio": float(grados.mean()),
+            "grado_max": float(grados.max()),
+            "lambda_pk": float(lam),
+            "entropia_grados": entropia,
+            "clustering": float(nx.average_clustering(G)),
+            "asortatividad": float(nx.degree_assortativity_coefficient(G)),
+        }
+
+    f = graph_features(X[0, 0], "hvg")
+    for k, v in f.items():
+        print(f" {k:18s} {v: .4f}")
+
+    # 1) lambda por canal: hay estructura espacial?
+    for ic, ch in enumerate(CANALES):
+        lams = [graph_features(X[ic, iw])["lambda_pk"] for iw in range(X.shape[1])]
+        print(f"{ch}: lambda = {np.mean(lams):.3f} +- {np.std(lams):.3f}")
+
+    # 2) variabilidad entre ventanas: es estable la medida?
+    lams = [graph_features(X[0, iw])["lambda_pk"] for iw in range(X.shape[1])]
+    print(f"\nFz, 15 ventanas: min={min(lams):.3f} max={max(lams):.3f}")
+
+    # Cuanta variabilidad se debe a la longitud de ventana?
+    for dur in [2.0, 4.0, 8.0, 16.0]:
+        n_win = int(dur * fs)
+        vent = [datos[0, i:i+n_win] for i in range(0, datos.shape[1]-n_win+1, n_win)]
+        lams = [graph_features(v)["lambda_pk"] for v in vent]
+        print(f"ventana {dur:5.1f}s ({n_win:5d} muestras, {len(vent):2d} ventanas): "
+            f"lambda = {np.mean(lams):.3f} +- {np.std(lams):.3f}")
+
+
+
 
 
     
